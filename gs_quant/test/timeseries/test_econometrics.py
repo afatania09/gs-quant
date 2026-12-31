@@ -528,24 +528,78 @@ def test_vol_swap_volatility():
         )
 
     result_wrapper = vol_swap_volatility(prices, n_days=22)
-    result_direct = volatility(prices, Window(22, 21), Returns.LOGARITHMIC, 252, True)
+    result_direct = volatility(prices, Window(21, 21), Returns.LOGARITHMIC, 252, True)
 
     assert_series_equal(result_wrapper, result_direct)
 
     result_wrapper = vol_swap_volatility(prices, n_days=22, annualization_factor=365)
-    result_direct = volatility(prices, Window(22, 21), Returns.LOGARITHMIC, 365, True)
+    result_direct = volatility(prices, Window(21, 21), Returns.LOGARITHMIC, 365, True)
 
     assert_series_equal(result_wrapper, result_direct)
 
     result_wrapper = vol_swap_volatility(prices, n_days=22, assume_zero_mean=False)
-    result_direct = volatility(prices, Window(22, 21), Returns.LOGARITHMIC, 252, False)
+    result_direct = volatility(prices, Window(21, 21), Returns.LOGARITHMIC, 252, False)
 
     assert_series_equal(result_wrapper, result_direct)
 
     result_wrapper = vol_swap_volatility(prices)
-    result_direct = volatility(prices, Window(50, 49), Returns.LOGARITHMIC, 252, True)
+    result_direct = volatility(prices, Window(49, 49), Returns.LOGARITHMIC, 252, True)
 
     assert_series_equal(result_wrapper, result_direct)
+
+
+@pytest.mark.parametrize("price_days", [2, 3, 4, 7])
+@pytest.mark.parametrize("assume_zero_mean", [True, False])
+@pytest.mark.parametrize("as_window", [True, False])
+@pytest.mark.parametrize("annualization_factor", [252, 365])
+def test_vol_swap_volatility_price_window(price_days, assume_zero_mean, as_window, annualization_factor):
+    # A jump followed by several unchanged prices makes the window boundary observable.
+    prices = pd.Series(
+        [100.0, 110.0, 110.0, 110.0, 110.0, 110.0, 110.0, 104.0, 109.0],
+        index=pd.bdate_range('2025-01-01', periods=9),
+    )
+    expected = []
+    for end in range(price_days, len(prices) + 1):
+        log_returns = np.diff(np.log(prices.iloc[end - price_days : end].to_numpy()))
+        if assume_zero_mean:
+            volatility = np.sqrt(np.mean(log_returns**2))
+        else:
+            volatility = np.std(log_returns, ddof=1) if len(log_returns) > 1 else np.nan
+        expected.append(100 * np.sqrt(annualization_factor) * volatility)
+    expected = pd.Series(expected, index=prices.index[price_days - 1 :])
+    n_days = Window(price_days, price_days - 1) if as_window else price_days
+
+    actual = vol_swap_volatility(prices, n_days, annualization_factor, assume_zero_mean)
+    assert_series_equal(actual, expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("assume_zero_mean", [True, False])
+def test_vol_swap_volatility_full_series(assume_zero_mean):
+    prices = pd.Series([100.0, 110.0, 105.0], index=pd.date_range('2025-01-01', periods=3))
+    log_returns = np.diff(np.log(prices.to_numpy()))
+    vol = np.sqrt(np.mean(log_returns**2)) if assume_zero_mean else np.std(log_returns, ddof=1)
+    expected = pd.Series([100 * np.sqrt(252) * vol], index=prices.index[-1:])
+
+    assert_series_equal(vol_swap_volatility(prices, assume_zero_mean=assume_zero_mean), expected)
+
+
+@pytest.mark.parametrize("n_days", [0, 1, Window(1, 0)])
+def test_vol_swap_volatility_invalid_price_days(n_days):
+    prices = pd.Series([100.0, 110.0], index=pd.date_range('2025-01-01', periods=2))
+    with pytest.raises(MqValueError):
+        vol_swap_volatility(prices, n_days=n_days)
+
+
+def test_vol_swap_volatility_short_default_input():
+    empty = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    single = pd.Series([100.0], index=pd.date_range('2025-01-01', periods=1))
+    assert_series_equal(vol_swap_volatility(empty), empty)
+    assert_series_equal(vol_swap_volatility(single), pd.Series([np.nan], index=single.index))
+
+
+def test_vol_swap_volatility_window_longer_than_prices():
+    prices = pd.Series([100.0, 110.0], index=pd.date_range('2025-01-01', periods=2))
+    assert vol_swap_volatility(prices, n_days=3).empty
 
 
 def test_correlation():

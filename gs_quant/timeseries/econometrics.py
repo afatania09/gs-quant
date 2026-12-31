@@ -752,7 +752,9 @@ def vol_swap_volatility(
     Rolling volatility of a price series for volatility swap pricing
 
     :param prices: price series
-    :param n_days: number of price days in the rolling window. Defaults to length of series if not provided.
+    :param n_days: number of price days in the rolling window (at least 2). The returns window contains
+                   n_days - 1 returns. A Window(n_days, n_days - 1) is equivalent to the integer form.
+                   Defaults to length of series if not provided.
     :param annualization_factor: number of periods per year for annualization. Default is 252
     :param assume_zero_mean: if False, uses sample mean in volatility calculation (standard volatility).
                              if True (default), assumes zero mean for returns (volatility swap convention)
@@ -808,12 +810,20 @@ def vol_swap_volatility(
     """
     if n_days is None:
         n_days = len(prices)
+        if n_days < 2:
+            # Preserve the empty or NaN result for a default window without any returns.
+            return volatility(
+                prices, Window(n_days, n_days - 1), Returns.LOGARITHMIC, annualization_factor, assume_zero_mean
+            )
     if isinstance(n_days, Window):
         if n_days.r != n_days.w - 1:
             raise MqTypeError('Ramp-up must be the size of the window minus 1, e.g. Window(4, 3).')
-        window = n_days
-    else:
-        window = Window(n_days, n_days - 1)
+        n_days = n_days.w
+    if n_days < 2:
+        raise MqValueError('The volatility swap window must contain at least two price days.')
+    # Returns are aligned to the price index with NaN at the first observation.
+    # A window of n price days contains n - 1 returns, first available at price n.
+    window = Window(n_days - 1, n_days - 1)
     return volatility(prices, window, Returns.LOGARITHMIC, annualization_factor, assume_zero_mean)
 
 
